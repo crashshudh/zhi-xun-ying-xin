@@ -1,0 +1,18 @@
+{
+  "college": "重庆工商大学赫尔学院",
+  "cohort": "2026 级",
+  "kb_dir": "knowledge",
+  "forms_manifest": "forms/manifest.json",
+  "entries_file": "entries.json",
+  "followups_file": "followups.json",
+  "threshold": 0.75,
+  "out_of_scope_below": 0.35,
+  "top_k": 3,
+  "max_excerpt_chars": 240,
+  "human_channel": {
+    "label": "重庆工商大学赫尔学院",
+    "phone": "办公室 023-62769254 ｜ 教学部 023-62769154 ｜ 学生部 023-62768040",
+    "office": "学院邮箱 hull@ctbu.edu.cn ｜ 招生信箱 hi_admission@ctbu.edu.cn",
+    "hours": "工作日（周一至周五）上午 8:30–12:00 / 下午 14:00–17:30"
+  }
+}
