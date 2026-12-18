@@ -19,6 +19,7 @@ import json
 import math
 import re
 import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable
@@ -112,6 +113,52 @@ def tokenize(text: str) -> list[str]:
 def term_weight(token: str) -> float:
     """二字组合比单字更有区分度。"""
     return 1.0 if len(token) >= 2 else 0.55
+
+
+# 英文关键词 → 中文书面用词。英文提问先映射成中文再检索，命中后仍引用中文原文，
+# 不生成英文政策文本（避免无出处的翻译导致失真）。
+EN2CN: dict[str, str] = {
+    "check in": "报到", "check-in": "报到", "checkin": "报到", "arrival": "报到",
+    "register": "报到 注册", "registration": "报到 学籍注册",
+    "what should i bring": "报到 携带材料", "what to bring": "携带材料",
+    "documents": "材料", "materials": "材料 携带",
+    "dorm": "宿舍", "dormitory": "宿舍", "accommodation": "住宿",
+    "league": "团组织", "youth league": "共青团 团组织关系转接",
+    "membership transfer": "团组织关系转接", "transfer": "转接",
+    "zhihuiztjj": "智慧团建", "tuanjian": "智慧团建",
+    "tuition": "学费 费用", "fee": "费用", "payment": "缴费",
+    "student id": "学籍 学生证", "student id card": "学生证",
+    "id number": "身份证号", "id card": "身份证", "identity": "身份证 身份",
+    "name": "姓名", "name error": "姓名 有误", "name correction": "姓名 更正",
+    "wrong name": "姓名 有误", "typo": "有误 错误",
+    "form": "表格 申请表", "download": "下载", "application form": "申请表",
+    "deadline": "截止 时间", "due": "截止",
+    "when": "什么时候", "how long": "多久", "where": "哪里 在哪",
+    "office": "办公室", "phone": "电话", "telephone": "电话",
+    "contact": "联系", "email": "邮箱", "staff": "老师",
+    "human": "转人工", "agent": "人工", "counselor": "辅导员",
+    "signature": "签字", "sign": "签字 核实",
+    "verify": "核对 校对", "check": "核对 校对", "correct": "校正 更正",
+    "apply": "申请", "application": "申请",
+    "first semester": "第一学期", "second semester": "第二学期 学籍信息",
+    "new student": "新生", "freshman": "新生", "hello": "你好", "hi": "你好",
+}
+
+
+def _translate_en(query: str) -> str:
+    """把已知英文关键词替换为中文书面词，仅影响检索与路由，不改变展示原句。"""
+    out = query
+    for en, cn in sorted(EN2CN.items(), key=lambda kv: -len(kv[0])):
+        if re.search(re.escape(en), out, flags=re.IGNORECASE):
+            out = re.sub(re.escape(en), f" {cn} ", out, flags=re.IGNORECASE)
+    return out
+
+
+def _is_english(query: str) -> bool:
+    """无中文字符且含 3 个以上英文字母 → 视为英文提问，触发双语提示。"""
+    if _CJK_RE.search(query):
+        return False
+    return len(re.findall(r"[a-zA-Z]", query)) >= 3
 
 
 # --------------------------------------------------------------------------
@@ -594,6 +641,88 @@ class Assistant:
 
     # -- 主入口 -----------------------------------------------------------
     def ask(self, query: str) -> Answer:
+        """英文提问先映射为中文再检索；回答引用中文原文并附双语说明。"""
+        original = (query or "").strip()
+        translated = _translate_en(original)
+        ans = self._ask_core(translated if translated.strip() else original)
+        if _is_english(original):
+            ans.answer_md = (
+                "> 🌐 **This reply quotes the official notice below (in Chinese).** "
+                "Answers are cited from source documents only — no guesswork.\n"
+                "> 本回答引用学院官方通知原文（中文），不生成英文政策文本；"
+                "如需英文协助，请使用页面顶部人工通道。\n\n" + ans.answer_md
+            )
+        return ans
+
+    # -- 提问日志与热门问题（云端免费容器重启会清空，导出 CSV 可留存） ------
+    def _log_path(self) -> Path:
+        return self.root / "data" / "questions_log.json"
+
+    def log_question(self, query: str, status: str = "", confidence: float = 0.0) -> None:
+        """追加一条提问记录；日志失败不影响问答。"""
+        try:
+            path = self._log_path()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                logs = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(logs, list):
+                    logs = []
+            except Exception:
+                logs = []
+            logs.append({
+                "q": (query or "").strip()[:80],
+                "status": status,
+                "conf": round(float(confidence or 0.0), 3),
+                "t": time.strftime("%Y-%m-%d %H:%M:%S"),
+            })
+            logs = logs[-2000:]
+            path.write_text(json.dumps(logs, ensure_ascii=False), encoding="utf-8")
+        except Exception:
+            pass
+
+    def hot_questions(self, top_n: int = 6, days: int = 30, min_count: int = 2) -> list[dict]:
+        """近期提问频次 Top N，供页面渲染“同学都在问”。"""
+        try:
+            logs = json.loads(self._log_path().read_text(encoding="utf-8"))
+        except Exception:
+            return []
+        cut = time.strftime("%Y-%m-%d", time.localtime(time.time() - days * 86400))
+        counter: dict[str, dict] = {}
+        for it in logs:
+            t = str(it.get("t", ""))
+            if t[:10] < cut:
+                continue
+            q = str(it.get("q", "")).strip()
+            if not q:
+                continue
+            d = counter.setdefault(q, {"q": q, "n": 0})
+            d["n"] += 1
+        ranked = sorted(counter.values(), key=lambda d: (-d["n"], d["q"]))
+        return [d for d in ranked if d["n"] >= min_count][:top_n]
+
+    def question_stats(self) -> dict[str, int]:
+        """累计提问数与自动解答数，供侧栏展示。"""
+        try:
+            logs = json.loads(self._log_path().read_text(encoding="utf-8"))
+        except Exception:
+            logs = []
+        total = len(logs)
+        resolved = sum(1 for it in logs if it.get("status") == "ok")
+        return {"total": total, "resolved": resolved, "escalated": total - resolved}
+
+    def export_log_csv(self) -> str:
+        """导出提问日志 CSV，供学院留存与分析。"""
+        try:
+            logs = json.loads(self._log_path().read_text(encoding="utf-8"))
+        except Exception:
+            logs = []
+        lines = ["时间,问题,状态,置信度"]
+        for it in logs:
+            q = str(it.get("q", "")).replace(",", "，").replace('"', "'")
+            lines.append(f"{it.get('t', '')},{q},{it.get('status', '')},{it.get('conf', '')}")
+        return "\n".join(lines)
+
+    def _ask_core(self, query: str) -> Answer:
         query = (query or "").strip()
         cfg = self.cfg
         intent, sensitive_hits = self.route(query)
