@@ -1,10 +1,11 @@
-﻿[theme]
-primaryColor = "#1f6b4f"
+[theme]
+primaryColor = "#1f4e9c"
 backgroundColor = "#ffffff"
-secondaryBackgroundColor = "#f4f8f5"
-textColor = "#1e2a26"
+secondaryBackgroundColor = "#f2f6fd"
+textColor = "#1c2b3a"
 font = "sans serif"
 
+# headless 必须为 true：否则首次运行会卡在 "Email:" 提示上，服务不起来
 [server]
 headless = true
 
