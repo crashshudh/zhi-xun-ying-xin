@@ -27,16 +27,8 @@ st.set_page_config(page_title="智询迎新 · 重庆工商大学赫尔学院", 
 CFG = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
 HUMAN = CFG.get("human_channel", {})
 
-# 院徽（白底已透明化，适合深色头部）
+# 院徽：白底已透明化，蓝色主题下单独展示（不用内联 base64，避免大字符串拖慢渲染）
 LOGO_PATH = ROOT / "assets" / "logo.png"
-LOGO_HTML = ""
-if LOGO_PATH.exists():
-    LOGO_B64 = base64.b64encode(LOGO_PATH.read_bytes()).decode()
-    LOGO_HTML = (
-        f'<img src="data:image/png;base64,{LOGO_B64}" alt="院徽" '
-        'style="height:56px;width:auto;max-width:320px;margin-bottom:10px;'
-        'filter:drop-shadow(0 2px 6px rgba(0,0,0,.18))">'
-    )
 
 CSS = """
 <style>
@@ -46,7 +38,10 @@ CSS = """
     background: linear-gradient(135deg, #0d2c5e 0%, #1f4e9c 58%, #3a6fc4 100%);
     color: #f2f6fd;
 }
-.yx-hero {
+.yx-hero .kicker { font-size: 12px; letter-spacing: .18em; opacity: .82; margin-top: 6px; }
+.yx-hero h1 { font-size: 30px; margin: 8px 0 2px; font-weight: 700; letter-spacing: .04em; }
+.yx-hero .sub-en { font-size: 12.5px; opacity: .72; margin: 0 0 8px; letter-spacing: .05em; }
+.yx-hero p { margin: 0; font-size: 14px; opacity: .9; line-height: 1.7; }
 .yx-hero .meta { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 8px; }
 .yx-hero .meta span {
     font-size: 12px; padding: 5px 10px; border-radius: 999px;
@@ -215,10 +210,15 @@ def ask(question: str) -> None:
 # ---------------------------------------------------------------- 页面
 st.markdown(CSS, unsafe_allow_html=True)
 
+# 院徽（原图，白底已透明）
+if LOGO_PATH.exists():
+    lcol, _ = st.columns([1, 4])
+    with lcol:
+        st.image(str(LOGO_PATH), width=260)
+
 st.markdown(
     f"""
 <div class="yx-hero">
-  {LOGO_HTML}
   <div class="kicker">{CFG.get('college', '')} · {CFG.get('cohort', '')} 新生入学服务</div>
   <h1>智询迎新</h1>
   <div class="sub-en">Freshman Affairs Q&amp;A · Answers with sources, no guesswork</div>
